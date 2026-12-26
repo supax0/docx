@@ -1,0 +1,124 @@
+// Documents as other programs write them, and documents that are refused.
+import docx;
+import open_packaging;
+import std.panicking;
+import std.string.from_bytes;
+import std.slice.join;
+import std.str.transform;
+
+let relationship_start: string = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+let part_type: string = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
+let word_namespace: string = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+
+def bytes_of(text: &str): vector u8 { return bytes_from_text(copy_text(text)); }
+
+// A document whose body is given as XML, with a header for the relationship `rId1`.
+def file_of(body: &str, header: &str): vector u8 {
+    let package: mutable opc_package = new_opc_package();
+    package.relate(&office_document_relationship, &"word/document.xml");
+    let main_xml: string = join(&["<w:document ", copy_text(&word_namespace), "><w:body>", copy_text(body), "</w:body></w:document>"], &"");
+    let main: mutable opc_part = new_opc_part(&"/word/document.xml", &concat(&part_type, &"document.main+xml"), bytes_of(&main_xml));
+    main.relate(&concat(&relationship_start, &"header"), &"header1.xml");
+    let header_xml: string = join(&["<w:hdr ", copy_text(&word_namespace), ">", copy_text(header), "</w:hdr>"], &"");
+    for part in [main, new_opc_part(&"/word/header1.xml", &concat(&part_type, &"header+xml"), bytes_of(&header_xml))] {
+        match package.add(part) with | ok(_) -> { } | err(_) -> { assert(false); };
+    }
+    match write_opc_package(&package) with
+    | ok(file) -> { return file; }
+    | err(_) -> { assert(false); return []; };
+}
+
+def read(body: &str): document {
+    match read_document(&file_of(body, &"")) with
+    | ok(found) -> { return found; }
+    | err(_) -> { assert(false); return new_document(); };
+}
+
+def read_error(file: &vector u8): string {
+    return match read_document(file) with | ok(_) -> "" | err(error) -> error.message();
+}
+
+def first_block(source: &document): block {
+    let sections: &vector section = source.sections();
+    let blocks: &vector block = (*sections)[0].blocks();
+    return clone(&(*blocks)[0]);
+}
+
+// A field whose parts lie in several runs, with another inside its result.
+@@test
+def fields_of_many_runs_are_joined(): unit {
+    let begin: string = "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>";
+    let separate: string = "<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>";
+    let end: string = "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+    let body: string = join(&[
+        "<w:p><w:r><w:t>a</w:t></w:r>", copy_text(&begin), "<w:r><w:instrText xml:space=\"preserve\"> TOC </w:instrText></w:r><w:r><w:instrText>\\h </w:instrText></w:r>",
+        copy_text(&separate), "<w:r><w:t>b</w:t></w:r>", begin, "<w:r><w:instrText> PAGE </w:instrText></w:r>", separate, "<w:r><w:t>c</w:t></w:r>", copy_text(&end), end, "</w:p>"
+    ], &"");
+    let found: document = read(&body);
+    match first_block(&found) with
+    | block.table(_) -> { assert(false); }
+    | block.paragraph(content) -> {
+        assert(length(*content.items()) == 2 && content.text() == "abc");
+        let items: &vector paragraph_item = content.items();
+        match (*items)[1] with
+        | paragraph_item.field(contents) -> { assert(*contents.instruction() == "TOC \\h"); }
+        | _ -> { assert(false); };
+    };
+}
+
+@@test
+def tracked_changes_and_controls_are_read_as_accepted(): unit {
+    let body: string = "<w:sdt><w:sdtContent><w:p><w:ins><w:r><w:t>new</w:t></w:r></w:ins><w:del><w:r><w:delText>old</w:delText></w:r></w:del><w:r><w:t xml:space=\"preserve\"> text</w:t></w:r></w:p></w:sdtContent></w:sdt>";
+    assert(read(&body).text() == "new text");
+}
+
+@@test
+def switches_may_be_written_out(): unit {
+    let found: document = read(&"<w:p><w:r><w:rPr><w:b w:val=\"0\"/><w:i w:val=\"true\"/><w:strike/></w:rPr><w:t>x</w:t></w:r></w:p>");
+    match first_block(&found) with
+    | block.table(_) -> { assert(false); }
+    | block.paragraph(content) -> {
+        let items: &vector paragraph_item = content.items();
+        match (*items)[0] with
+        | paragraph_item.run(piece) -> {
+            assert(piece.style().bold() == some(false) && piece.style().italic() == some(true));
+            let unsaid: option bool = none;
+            assert(piece.style().strike() == some(true) && piece.style().capitals() == unsaid);
+        }
+        | _ -> { assert(false); };
+    };
+}
+
+// A paragraph may name a list that is not there: it has no number.
+@@test
+def lists_that_are_missing_give_no_number(): unit {
+    let found: document = read(&"<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"7\"/></w:numPr></w:pPr></w:p>");
+    match first_block(&found) with
+    | block.table(_) -> { assert(false); }
+    | block.paragraph(content) -> { assert(content.style().list() == some(new_list_place(0))); };
+}
+
+@@test
+def nesting_has_a_limit(): unit {
+    let opened: string = repeat_text(&"<w:tbl><w:tr><w:tc>", 65);
+    let closed: string = repeat_text(&"</w:tc></w:tr></w:tbl>", 65);
+    assert(read_error(&file_of(&concat(&opened, &closed), &"")) == "tables are nested too deeply");
+}
+
+// One header of a megabyte that serves seventy sections.
+@@test
+def headers_cannot_grow_without_end(): unit {
+    let one: string = "<w:p><w:pPr><w:sectPr><w:headerReference w:type=\"default\" r:id=\"rId1\"/></w:sectPr></w:pPr></w:p>";
+    let long_header: string = concat3(&"<w:p><w:r><w:t>", &repeat_text(&"a", 1048576), &"</w:t></w:r></w:p>");
+    assert(read_error(&file_of(&repeat_text(&one, 70), &long_header)) == "the headers and footers of the sections are larger than 64 MiB together");
+}
+
+@@test
+def damaged_documents_are_refused(): unit {
+    assert(read_error(&file_of(&"<w:p>", &"")) == "invalid XML in the part: /word/document.xml");
+    assert(read_error(&bytes_of(&"x")) != "");
+    // An empty package holds no document.
+    match write_opc_package(&new_opc_package()) with | ok(file) -> { assert(read_error(&file) != ""); } | err(_) -> { };
+    let missing: string = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"rId9\"/></w:sectPr>";
+    assert(read_error(&file_of(&missing, &"")) == "invalid relationship: rId9");
+}

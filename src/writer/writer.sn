@@ -1,0 +1,5 @@
+// The root file of the docx package's writer folder: the Arabic spellings of its modules.
+
+module content { ar: محتوى };
+module document { ar: مستند };
+module properties { ar: خصائص };

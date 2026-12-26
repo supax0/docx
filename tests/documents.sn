@@ -1,0 +1,306 @@
+// Documents that are written and read again.
+import docx;
+import open_packaging;
+import std.panicking;
+import std.string.from_bytes;
+
+def again(source: &document): document {
+    match write_document(source) with
+    | err(_) -> { assert(false); }
+    | ok(file) -> {
+        match read_document(&file) with
+        | ok(read) -> { return read; }
+        | err(_) -> { assert(false); };
+    };
+    return new_document();
+}
+
+def write_error(source: &document): string {
+    return match write_document(source) with | ok(_) -> "" | err(error) -> error.message();
+}
+
+def first_block(source: &document): block {
+    let sections: &vector section = source.sections();
+    let blocks: &vector block = (*sections)[0].blocks();
+    return clone(&(*blocks)[0]);
+}
+
+def first_paragraph(source: &document): paragraph {
+    match first_block(source) with
+    | block.paragraph(content) -> { return clone(&content); }
+    | block.table(_) -> { assert(false); return new_paragraph(); };
+}
+
+def first_table(source: &document): table {
+    let sections: &vector section = source.sections();
+    for one in (*sections)[0].blocks() {
+        match *one with
+        | block.table(content) -> { return clone(&content); }
+        | block.paragraph(_) -> { };
+    }
+    assert(false);
+    return new_table([], []);
+}
+
+def one_paragraph(content: paragraph): document {
+    let made: mutable document = new_document();
+    made.add_paragraph(content);
+    return made;
+}
+
+@@test
+def text_tabs_and_breaks_are_kept(): unit {
+    let made: mutable document = new_document();
+    made.add_text(&"  one\ttwo\nthree <&> ");
+    made.add_text(&"الفصل الأول", &"Heading1");
+    let read: document = again(&made);
+    assert(read.text() == "  one\ttwo\nthree <&> \nالفصل الأول");
+    match read.styles().style(&"Heading1") with
+    | some(style) -> { assert(*style.name() == "heading 1"); }
+    | none -> { assert(false); };
+}
+
+// An Arabic paragraph: its direction, and the font, size and weight its letters take.
+@@test
+def right_to_left_text_is_kept(): unit {
+    let look: mutable run_style = new_run_style();
+    look.set_font(&"Calibri");
+    look.set_complex_font(&"Amiri");
+    look.set_size(24);
+    look.set_bold(true);
+    look.set_right_to_left(true);
+    look.set_complex_language(&"ar-SA");
+    let layout: mutable paragraph_style = new_paragraph_style();
+    layout.set_right_to_left(true);
+    layout.set_alignment(alignment.low_kashida());
+    layout.set_indent(720);
+    layout.set_first_line(-360);
+    let content: mutable paragraph = new_paragraph();
+    content.set_style(layout);
+    content.add_run(new_styled_run(&"السلام عليكم", look));
+    let read: paragraph = first_paragraph(&again(&one_paragraph(content)));
+    assert(read.text() == "السلام عليكم");
+    assert(read.style().right_to_left() == some(true));
+    assert(read.style().alignment() == some(alignment.low_kashida()));
+    assert(read.style().indent_start() == some(720));
+    assert(read.style().first_line() == some(-360));
+    let items: &vector paragraph_item = read.items();
+    match (*items)[0] with
+    | paragraph_item.run(piece) -> {
+        assert(piece.style().right_to_left() == some(true));
+        assert(*piece.style().font() == "Calibri" && *piece.style().complex_font() == "Amiri");
+        assert(piece.style().complex_size() == some(24) && piece.style().complex_bold() == some(true));
+        assert(*piece.style().complex_language() == "ar-SA");
+    }
+    | _ -> { assert(false); };
+}
+
+@@test
+def looks_are_kept(): unit {
+    let look: mutable run_style = new_run_style();
+    look.set_italic(false);
+    look.set_color(text_color.rgb(0x00000F));
+    look.set_highlight(highlight.dark_cyan());
+    look.set_underline(underline.wave());
+    look.set_vertical(vertical_position.superscript());
+    look.set_background(0xFFEE00);
+    look.set_spacing(-20);
+    let layout: mutable paragraph_style = new_paragraph_style();
+    layout.set_space(120, 240);
+    layout.set_line(300, line_rule.exact());
+    layout.set_border(paragraph_side.bottom(), new_border(&"double", 8, text_color.automatic()));
+    layout.add_tab(new_tab_stop(2880, tab_kind.decimal(), &"dot"));
+    layout.set_keep_next(true);
+    let content: mutable paragraph = new_paragraph();
+    content.set_style(layout);
+    content.add_run(new_styled_run(&"x", look));
+    let read: paragraph = first_paragraph(&again(&one_paragraph(content)));
+    let items: &vector paragraph_item = read.items();
+    match (*items)[0] with
+    | paragraph_item.run(piece) -> {
+        assert(piece.style().italic() == some(false));
+        assert(piece.style().color() == some(text_color.rgb(0x00000F)));
+        assert(piece.style().highlight_color() == some(highlight.dark_cyan()));
+        assert(piece.style().underline_kind() == some(underline.wave()));
+        assert(piece.style().vertical() == some(vertical_position.superscript()));
+        assert(piece.style().background() == some(0xFFEE00 as u32));
+        assert(piece.style().spacing() == some(-20));
+    }
+    | _ -> { assert(false); };
+    assert(read.style().space_after() == some(240));
+    assert(read.style().line() == some(300) && read.style().line_rule() == line_rule.exact());
+    let unsaid: option bool = none;
+    assert(read.style().keep_next() == some(true) && read.style().keep_lines() == unsaid);
+    let tabs: &vector tab_stop = read.style().tabs();
+    assert((*tabs)[0].position() == 2880 && *(*tabs)[0].leader() == "dot");
+    match read.style().border(paragraph_side.bottom()) with
+    | some(line) -> { assert(*line.line() == "double" && line.size() == 8); }
+    | none -> { assert(false); };
+}
+
+@@test
+def lists_are_kept(): unit {
+    let made: mutable document = new_document();
+    let numbers: int = made.add_list(new_numbered_list(number_format.arabic_alphabet()));
+    let bullets: int = made.add_list(new_bullet_list());
+    assert(numbers == 1 && bullets == 2);
+    let layout: mutable paragraph_style = new_paragraph_style();
+    layout.set_list(new_list_place(numbers, 1));
+    let content: mutable paragraph = new_paragraph();
+    content.set_style(layout);
+    content.add_text(&"بند");
+    made.add_paragraph(content);
+    let read: document = again(&made);
+    let first: paragraph = first_paragraph(&read);
+    assert(first.style().list() == some(new_list_place(1, 1)));
+    match read.lists().list(1) with
+    | none -> { assert(false); }
+    | some(list) -> {
+        let levels: &vector list_level = list.levels();
+        assert(length(*levels) == 9);
+        assert(*(*levels)[1].text() == "%2.");
+        match *(*levels)[1].format() with
+        | number_format.arabic_alphabet -> { }
+        | _ -> { assert(false); };
+        assert((*levels)[1].style().indent_start() == some(1440));
+    };
+}
+
+@@test
+def tables_are_kept(): unit {
+    let tall: mutable cell_style = new_cell_style();
+    tall.set_merge(row_merge.first());
+    tall.set_vertical(vertical_alignment.center());
+    let first: mutable table_cell = new_text_cell(&"أ");
+    first.set_style(tall);
+    let next: mutable cell_style = new_cell_style();
+    next.set_merge(row_merge.next());
+    let below: mutable table_cell = new_table_cell([]);
+    below.set_style(next);
+    let heading: mutable table_row = new_table_row([first, new_text_cell(&"ب")]);
+    heading.set_header(true);
+    heading.set_height(400, true);
+    let inner: table = new_table([1000], [new_table_row([new_text_cell(&"x")])]);
+    let made_table: mutable table = new_table([2000, 3000], [heading, new_table_row([below, new_table_cell([block.table(inner)])])]);
+    let layout: mutable table_style = new_table_style();
+    layout.set_right_to_left(true);
+    layout.set_width(table_width.percent(5000));
+    layout.set_borders(new_border(&"single", 4, text_color.automatic()));
+    layout.set_margin(table_side.left(), 108);
+    made_table.set_style(layout);
+    let made: mutable document = new_document();
+    made.add_table(made_table);
+    let read: table = first_table(&again(&made));
+    assert(read.style().right_to_left() == some(true));
+    assert(read.style().width() == some(table_width.percent(5000)));
+    assert(read.style().margin(table_side.left()) == some(108));
+    let columns: &vector int = read.columns();
+    assert(length(*columns) == 2 && (*columns)[1] == 3000);
+    let rows: &vector table_row = read.rows();
+    assert((*rows)[0].header() && !(*rows)[1].header());
+    assert((*rows)[0].height() == some(400) && (*rows)[0].exact_height());
+    let top: &vector table_cell = (*rows)[0].cells();
+    let bottom: &vector table_cell = (*rows)[1].cells();
+    assert((*top)[0].style().merge() == row_merge.first());
+    assert((*bottom)[0].style().merge() == row_merge.next());
+    assert((*top)[1].text() == "ب");
+    // The writer closes a cell that ends in a table with an empty paragraph.
+    assert((*bottom)[1].text() == "x\n");
+}
+
+@@test
+def pictures_links_fields_and_bookmarks_are_kept(): unit {
+    let made: mutable document = new_document();
+    let picture: int = made.add_picture([1, 2, 3], picture_format.png());
+    let drawn: mutable run = new_run(&"");
+    drawn.add(run_item.picture(new_run_picture(picture, 952500, 476250, &"شعار")));
+    let content: mutable paragraph = new_paragraph();
+    content.add_bookmark(&"start");
+    content.add_run(clone(&drawn));
+    content.add_run(drawn);
+    content.add(paragraph_item.link(new_text_link(&"https://example.com/?a=1&b=2", [new_run(&"link")])));
+    content.add(paragraph_item.link(new_bookmark_link(&"start", [new_run(&"up")])));
+    content.add(paragraph_item.field(new_text_field(&"PAGE", [new_run(&"1")])));
+    made.add_paragraph(content);
+    let read: document = again(&made);
+    let pictures: &vector document_picture = read.pictures();
+    assert(length(*pictures) == 1);
+    let data: vector u8 = [1, 2, 3];
+    assert(*(*pictures)[0].data() == data);
+    let shown: paragraph = first_paragraph(&read);
+    let items: vector paragraph_item = clone(shown.items());
+    assert(length(items) == 6);
+    match items[0] with | paragraph_item.bookmark(name) -> { assert(name == "start"); } | _ -> { assert(false); };
+    match items[2] with
+    | paragraph_item.run(piece) -> {
+        let content: &vector run_item = piece.items();
+        match (*content)[0] with
+        | run_item.picture(image) -> { assert(image.picture() == 0 && image.width() == 952500 && *image.description() == "شعار"); }
+        | _ -> { assert(false); };
+    }
+    | _ -> { assert(false); };
+    match items[3] with | paragraph_item.link(target) -> { assert(*target.address() == "https://example.com/?a=1&b=2"); } | _ -> { assert(false); };
+    match items[4] with | paragraph_item.link(target) -> { assert(*target.bookmark() == "start"); } | _ -> { assert(false); };
+    match items[5] with | paragraph_item.field(page) -> { assert(*page.instruction() == "PAGE"); } | _ -> { assert(false); };
+}
+
+@@test
+def sections_headers_and_footers_are_kept(): unit {
+    let title: mutable paragraph = new_paragraph();
+    title.add_text(&"ترويسة");
+    let wide: mutable section = new_section();
+    wide.set_page_size(16838, 11906);
+    wide.set_right_to_left(true);
+    wide.set_columns(2);
+    wide.set_start(section_start.odd_page());
+    wide.set_header(page_kind.usual(), [block.paragraph(title)]);
+    wide.set_footer(page_kind.even(), []);
+    let made: mutable document = new_document();
+    made.add_text(&"a");
+    made.add_section(wide);
+    made.add_text(&"b");
+    let read: document = again(&made);
+    let sections: &vector section = read.sections();
+    assert(length(*sections) == 2 && read.text() == "a\nb");
+    let second: &section = &(*sections)[1];
+    assert(second.landscape() && second.width() == 16838 && second.right_to_left() && second.columns() == 2);
+    assert(second.start() == section_start.odd_page());
+    let headers: &vector page_band = second.headers();
+    assert((*headers)[0].kind() == page_kind.usual());
+    let blocks: &vector block = (*headers)[0].blocks();
+    match (*blocks)[0] with
+    | block.paragraph(content) -> { assert(content.text() == "ترويسة"); }
+    | block.table(_) -> { assert(false); };
+    let footers: &vector page_band = second.footers();
+    assert((*footers)[0].kind() == page_kind.even());
+}
+
+@@test
+def what_a_document_cannot_hold_is_refused(): unit {
+    let drawn: mutable run = new_run(&"");
+    drawn.add(run_item.picture(new_run_picture(3, 1, 1)));
+    let content: mutable paragraph = new_paragraph();
+    content.add_run(drawn);
+    assert(write_error(&one_paragraph(content)) == "a run names a picture that the document does not have");
+    let layout: mutable paragraph_style = new_paragraph_style();
+    layout.set_list(new_list_place(9));
+    let listed: mutable paragraph = new_paragraph();
+    listed.set_style(layout);
+    assert(write_error(&one_paragraph(listed)) == "a paragraph names a list that the document does not have");
+    let made: mutable document = new_document();
+    made.add_table(new_table([], []));
+    assert(write_error(&made) == "a table has no rows, or a row has no cells");
+    let control: mutable paragraph = new_paragraph();
+    control.add_text(&from_bytes(&[0x61, 0x01]));
+    assert(write_error(&one_paragraph(control)) == "a text holds a character that XML does not allow, in the part: /word/document.xml");
+}
+
+@@test
+def properties_are_kept(): unit {
+    let properties: mutable opc_core_properties = new_opc_core_properties();
+    assert(properties.set(opc_property.creator(), &"كاتب"));
+    let made: mutable document = new_document();
+    made.set_properties(properties);
+    let read: document = again(&made);
+    assert(*read.properties().value(opc_property.creator()) == "كاتب");
+}

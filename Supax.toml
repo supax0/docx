@@ -1,0 +1,16 @@
+[package]
+name = "docx"
+version = "0.1.2"
+description = "Word documents (.docx): reading and writing text, styles, lists, tables, pictures and sections, with right-to-left text."
+license = "MIT"
+repository = "https://github.com/supax0/docx"
+
+[package.names]
+ar = "مستندات_وورد"
+
+[dependencies]
+open_packaging = "0.1.2"
+xml = "0.1.2"
+
+[lib]
+path = "src/docx.sn"

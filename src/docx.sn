@@ -1,0 +1,24 @@
+// Word documents (.docx, ECMA-376 WordprocessingML): reading and writing.
+module document { ar: مستند };
+module error { ar: أخطاء };
+module numbering { ar: ترقيم };
+module numbering_part { ar: جزء_الترقيم };
+module paragraph { ar: فقرة };
+module reader { ar: قارئ };
+module run { ar: مقطع_نص };
+module section { ar: قسم };
+module styles { ar: أنماط };
+module styles_part { ar: جزء_الأنماط };
+module table { ar: جدول };
+module writer { ar: كاتب };
+
+عام استورد مستندات_وورد.مستند;
+عام استورد مستندات_وورد.أخطاء;
+عام استورد مستندات_وورد.قارئ.مستند;
+عام استورد مستندات_وورد.كاتب.مستند;
+عام استورد مستندات_وورد.ترقيم;
+عام استورد مستندات_وورد.فقرة;
+عام استورد مستندات_وورد.مقطع_نص;
+عام استورد مستندات_وورد.قسم;
+عام استورد مستندات_وورد.أنماط;
+عام استورد مستندات_وورد.جدول;

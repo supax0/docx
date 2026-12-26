@@ -1,0 +1,50 @@
+// What can be wrong with a document.
+استورد تغليف_مفتوح.أخطاء;
+استورد المكتبة.شرائح.وصل;
+
+عام تعداد خطأ_مستند {
+    // The file around the document: the archive, its parts and their XML.
+    الحزمة بنوع خطأ_حزمة_مفتوحة،
+    ليس_مستندا،
+    // Tables inside tables, deeper than 64.
+    تعشيش_عميق،
+    // One header or footer that serves many sections can grow without end.
+    نصوص_كثيرة،
+    // A run names a picture, a paragraph a list, that the document does not have.
+    صورة_مجهولة،
+    قائمة_مجهولة،
+    // A table needs rows, and a row cells.
+    جدول_فارغ،
+    نمط_مكرر بنوع نص
+}
+
+نفذ خطأ_مستند {
+    عام عرف الرسالة مرادف message(هذا: &الذات): نص {
+        أرجع طابق *هذا مع
+        | خطأ_مستند.الحزمة(الخطأ) -> الخطأ.الرسالة()
+        | خطأ_مستند.ليس_مستندا -> "the package holds no document"
+        | خطأ_مستند.تعشيش_عميق -> "tables are nested too deeply"
+        | خطأ_مستند.نصوص_كثيرة -> "the headers and footers of the sections are larger than 64 MiB together"
+        | خطأ_مستند.صورة_مجهولة -> "a run names a picture that the document does not have"
+        | خطأ_مستند.قائمة_مجهولة -> "a paragraph names a list that the document does not have"
+        | خطأ_مستند.جدول_فارغ -> "a table has no rows, or a row has no cells"
+        | خطأ_مستند.نمط_مكرر(المعرف) -> صل_نصين(&"two styles have the same id: "، &المعرف);
+    }
+}
+
+// A result of the package layer as a result of this one.
+عام عرف من_الحزمة<ن>(الحصيلة: نتيجة ن، خطأ_حزمة_مفتوحة): نتيجة ن، خطأ_مستند {
+    طابق الحصيلة مع
+    | نجح(القيمة) -> { أرجع نجح(القيمة); }
+    | فشل(الخطأ) -> { أرجع فشل(خطأ_مستند.الحزمة(الخطأ)); };
+}
+
+عام مرادف document_error = خطأ_مستند;
+عام مرادف document_error.package = خطأ_مستند.الحزمة;
+عام مرادف document_error.not_a_document = خطأ_مستند.ليس_مستندا;
+عام مرادف document_error.nested_too_deep = خطأ_مستند.تعشيش_عميق;
+عام مرادف document_error.too_much_text = خطأ_مستند.نصوص_كثيرة;
+عام مرادف document_error.unknown_picture = خطأ_مستند.صورة_مجهولة;
+عام مرادف document_error.unknown_list = خطأ_مستند.قائمة_مجهولة;
+عام مرادف document_error.empty_table = خطأ_مستند.جدول_فارغ;
+عام مرادف document_error.duplicate_style = خطأ_مستند.نمط_مكرر;
